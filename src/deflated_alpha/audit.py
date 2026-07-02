@@ -1,0 +1,236 @@
+"""The audit: run every anti-overfitting check on a family of backtest trials.
+
+``audit()`` is the main entry point of deflated-alpha. Give it the T x N
+matrix of per-period returns from ALL the strategy variations you tried (not
+just the winner) and it reports how likely the selected strategy's performance
+is to be a statistical fluke.
+
+Thresholds (documented, configurable via ``Thresholds``):
+
+- DSR: pass >= 0.95 (the 95% confidence standard used in Bailey & Lopez de
+  Prado 2014), warn >= 0.90, fail below.
+- PBO: pass < 0.05 (the Neyman-Pearson-style cutoff suggested in Bailey et
+  al. 2017), warn < 0.25 (pragmatic default), fail >= 0.25. Pure noise gives
+  PBO around 0.5.
+- Degradation slope: warn when negative (IS performance anti-predicts OOS).
+- P(OOS loss): pass < 0.10, warn < 0.30, fail above.
+- Harvey-Liu: pass when the BHY-adjusted p-value < alpha, warn when only the
+  stricter FWER methods (Holm/Bonferroni) reject, fail when even BHY rejects.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+import pandas as pd
+
+from .dsr import DSRResult, dsr_from_trials
+from .haircuts import HaircutResult, haircut_sharpe, sharpe_pvalue
+from .pbo import PBOResult, cscv_pbo
+from .psr import min_track_record_length
+from .sharpe import return_moments, sharpe_ratio
+
+PASS, WARN, FAIL = "pass", "warn", "fail"
+
+LIKELY_REAL = "LIKELY_REAL"
+INCONCLUSIVE = "INCONCLUSIVE"
+LIKELY_OVERFIT = "LIKELY_OVERFIT"
+
+_STATUS_ICON = {PASS: "[ok]", WARN: "[warn]", FAIL: "[FAIL]"}
+
+
+@dataclass(frozen=True)
+class Thresholds:
+    dsr_pass: float = 0.95
+    dsr_warn: float = 0.90
+    pbo_pass: float = 0.05
+    pbo_warn: float = 0.25
+    p_loss_pass: float = 0.10
+    p_loss_warn: float = 0.30
+    alpha: float = 0.05
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    value: float
+    status: str
+    note: str
+
+
+@dataclass(frozen=True)
+class AuditReport:
+    candidate: str
+    n_trials: int
+    n_obs: int
+    periods_per_year: int
+    observed_sr_ann: float
+    expected_max_sr_ann: float
+    dsr: DSRResult
+    pbo: PBOResult
+    haircuts: dict[str, HaircutResult]
+    min_track_record: float
+    verdict: str
+    checks: list[Check] = field(default_factory=list)
+
+    def to_markdown(self) -> str:
+        lines = [
+            f"## deflated-alpha audit - `{self.candidate}`",
+            "",
+            f"**Verdict: {self.verdict}**",
+            "",
+            f"- Trials: {self.n_trials} | Observations: {self.n_obs} "
+            f"({self.periods_per_year}/year)",
+            f"- Observed SR (annualized): {self.observed_sr_ann:.2f}",
+            f"- Expected max SR from {self.n_trials} unskilled trials (annualized): "
+            f"{self.expected_max_sr_ann:.2f}",
+            "",
+            "| Check | Value | Status | Note |",
+            "| --- | --- | --- | --- |",
+        ]
+        for c in self.checks:
+            lines.append(f"| {c.name} | {c.value:.4f} | {c.status} | {c.note} |")
+        lines.append("")
+        hl = self.haircuts
+        lines.append(
+            "Harvey-Liu haircut SR (annualized): "
+            + ", ".join(
+                f"{m} {hl[m].haircut_sr * np.sqrt(self.periods_per_year):.2f}"
+                f" ({hl[m].haircut_pct:.0%} cut)"
+                for m in ("bonferroni", "holm", "bhy")
+            )
+        )
+        if np.isfinite(self.min_track_record):
+            years = self.min_track_record / self.periods_per_year
+            lines.append(
+                f"Minimum track record to trust this SR at 95%: "
+                f"{self.min_track_record:.0f} obs (~{years:.1f} years)"
+            )
+        else:
+            lines.append(
+                "Minimum track record: unattainable — the observed SR does not "
+                "exceed the expected-max threshold."
+            )
+        return "\n".join(lines)
+
+    def __repr__(self) -> str:
+        head = f"<AuditReport {self.candidate!r}: {self.verdict}"
+        parts = [f" {_STATUS_ICON[c.status]} {c.name}={c.value:.3f}" for c in self.checks]
+        return head + " |" + "".join(parts) + ">"
+
+
+def _status(value: float, good: float, warn: float, higher_is_better: bool) -> str:
+    if np.isnan(value):
+        return WARN
+    if higher_is_better:
+        return PASS if value >= good else WARN if value >= warn else FAIL
+    return PASS if value < good else WARN if value < warn else FAIL
+
+
+def audit(
+    trials: pd.DataFrame | np.ndarray,
+    candidate: str | int | None = None,
+    periods_per_year: int = 252,
+    n_blocks: int = 16,
+    thresholds: Thresholds | None = None,
+) -> AuditReport:
+    """Audit a family of backtest trials for overfitting.
+
+    Parameters
+    ----------
+    trials : T x N per-period returns, one column per strategy variation tried.
+    candidate : column to audit (name or position). Default: highest SR column
+        — i.e. the strategy a researcher would have selected.
+    periods_per_year : return frequency (252 daily, 12 monthly, ...).
+    n_blocks : CSCV block count S (even). 16 reproduces the paper's setup.
+    """
+    th = thresholds or Thresholds()
+    df = pd.DataFrame(trials).astype(float)
+    if df.shape[1] < 2:
+        raise ValueError("audit needs at least 2 trials; pass every variation you tried")
+    n_obs, n_trials = df.shape
+
+    trial_srs = df.apply(lambda col: sharpe_ratio(col.to_numpy()), axis=0).to_numpy()
+    if candidate is None:
+        cand_pos = int(np.nanargmax(trial_srs))
+    elif isinstance(candidate, str):
+        cand_pos = int(df.columns.get_loc(candidate))
+    else:
+        cand_pos = int(candidate)
+    cand_name = str(df.columns[cand_pos])
+    cand_returns = df.iloc[:, cand_pos].to_numpy()
+
+    observed_sr = trial_srs[cand_pos]
+    skew, kurt = return_moments(cand_returns)
+    ann = float(np.sqrt(periods_per_year))
+
+    dsr_res = dsr_from_trials(trial_srs, observed_sr, n_obs, skew, kurt)
+    pbo_res = cscv_pbo(df.to_numpy(), n_blocks=n_blocks)
+    pvals = np.array([sharpe_pvalue(sr, n_obs) for sr in trial_srs])
+    hl = haircut_sharpe(observed_sr, n_obs, pvals, cand_pos, alpha=th.alpha)
+    mtrl = min_track_record_length(
+        observed_sr, dsr_res.expected_max_sr, skew, kurt, alpha=th.alpha
+    )
+
+    checks = [
+        Check(
+            "Deflated Sharpe Ratio",
+            dsr_res.dsr,
+            _status(dsr_res.dsr, th.dsr_pass, th.dsr_warn, higher_is_better=True),
+            f"P(true SR > 0 | best of {n_trials} trials)",
+        ),
+        Check(
+            "PBO (CSCV)",
+            pbo_res.pbo,
+            _status(pbo_res.pbo, th.pbo_pass, th.pbo_warn, higher_is_better=False),
+            f"P(IS winner <= OOS median) over {pbo_res.n_combinations} splits",
+        ),
+        Check(
+            "OOS degradation slope",
+            pbo_res.degradation_slope,
+            PASS if pbo_res.degradation_slope > 0 else WARN,
+            "OLS of OOS on IS winner performance"
+            if pbo_res.degradation_slope > 0 or float(np.mean(pbo_res.oos_stats)) <= 0
+            else "negative slope but OOS profitable: complementary-halves artifact "
+            "when one strategy dominates every split",
+        ),
+        Check(
+            "P(OOS loss)",
+            pbo_res.p_oos_loss,
+            _status(pbo_res.p_oos_loss, th.p_loss_pass, th.p_loss_warn, higher_is_better=False),
+            "P(IS winner loses money out of sample)",
+        ),
+        Check(
+            "Harvey-Liu adjusted p (BHY)",
+            hl["bhy"].p_adjusted,
+            PASS
+            if hl["bhy"].significant and hl["holm"].significant
+            else (WARN if hl["bhy"].significant else FAIL),
+            "FDR-adjusted significance across all trials",
+        ),
+    ]
+
+    n_fails = sum(c.status == FAIL for c in checks)
+    n_warns = sum(c.status == WARN for c in checks)
+    if n_fails == 0 and n_warns <= 1:
+        verdict = LIKELY_REAL
+    elif n_fails >= 2 or checks[0].status == FAIL:
+        verdict = LIKELY_OVERFIT
+    else:
+        verdict = INCONCLUSIVE
+
+    return AuditReport(
+        candidate=cand_name,
+        n_trials=n_trials,
+        n_obs=n_obs,
+        periods_per_year=periods_per_year,
+        observed_sr_ann=float(observed_sr * ann),
+        expected_max_sr_ann=float(dsr_res.expected_max_sr * ann),
+        dsr=dsr_res,
+        pbo=pbo_res,
+        haircuts=hl,
+        min_track_record=mtrl,
+        verdict=verdict,
+        checks=checks,
+    )
