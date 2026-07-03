@@ -32,17 +32,21 @@ EULER_MASCHERONI = 0.5772156649015329
 
 def expected_max_sharpe(
     trials_sr_variance: float,
-    n_trials: int,
+    n_trials: float,
     trials_sr_mean: float = 0.0,
 ) -> float:
     """Expected maximum per-period SR among ``n_trials`` unskilled trials.
 
     ``trials_sr_variance`` is the cross-sectional variance of the trials' SR
     estimates. Under the DSR null hypothesis the mean is 0 (no skill), which is
-    the default.
+    the default. ``n_trials`` may be fractional (the implied independent count
+    from ``effective_trials``); at ``n_trials <= 1`` there is no selection
+    effect, so the threshold collapses to the trials' mean.
     """
-    if n_trials < 2 or trials_sr_variance < 0:
+    if trials_sr_variance < 0 or n_trials < 1:
         return float("nan")
+    if n_trials <= 1.0:
+        return float(trials_sr_mean)
     g = EULER_MASCHERONI
     max_z = (1.0 - g) * stats.norm.ppf(1.0 - 1.0 / n_trials) + g * stats.norm.ppf(
         1.0 - 1.0 / (n_trials * np.e)
@@ -54,14 +58,14 @@ def expected_max_sharpe(
 class DSRResult:
     dsr: float
     expected_max_sr: float  # per period
-    n_trials: int
+    n_trials: float         # may be fractional when using effective trials
     trials_sr_variance: float
 
 
 def deflated_sharpe_ratio(
     observed_sr: float,
     n_obs: int,
-    n_trials: int,
+    n_trials: float,
     trials_sr_variance: float,
     skew: float = 0.0,
     kurt: float = 3.0,
@@ -92,16 +96,21 @@ def dsr_from_trials(
     n_obs: int,
     skew: float = 0.0,
     kurt: float = 3.0,
+    n_trials: float | None = None,
 ) -> DSRResult:
-    """DSR where N and V[{SR_n}] are estimated from the vector of trial SRs."""
+    """DSR where V[{SR_n}] (and N, unless overridden) come from the trial SRs.
+
+    Pass ``n_trials`` to use an implied independent count (see
+    ``effective_trials``) instead of the raw vector length.
+    """
     srs = np.asarray(trial_srs, dtype=float)
     srs = srs[~np.isnan(srs)]
     if srs.size < 2:
-        return DSRResult(float("nan"), float("nan"), int(srs.size), float("nan"))
+        return DSRResult(float("nan"), float("nan"), float(srs.size), float("nan"))
     return deflated_sharpe_ratio(
         observed_sr=observed_sr,
         n_obs=n_obs,
-        n_trials=int(srs.size),
+        n_trials=float(srs.size) if n_trials is None else float(n_trials),
         trials_sr_variance=float(srs.var(ddof=1)),
         skew=skew,
         kurt=kurt,

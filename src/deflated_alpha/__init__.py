@@ -11,16 +11,19 @@ from .haircuts import HaircutResult, adjust_pvalues, haircut_sharpe, sharpe_pval
 from .pbo import PBOResult, cscv_pbo
 from .psr import min_track_record_length, probabilistic_sharpe_ratio
 from .sharpe import annualized_sharpe, return_moments, sharpe_ratio
+from .trials import EffectiveTrials, effective_trials
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "AuditReport",
     "Check",
     "DSRResult",
+    "EffectiveTrials",
     "HaircutResult",
     "PBOResult",
     "Thresholds",
+    "effective_trials",
     "adjust_pvalues",
     "annualized_sharpe",
     "audit",

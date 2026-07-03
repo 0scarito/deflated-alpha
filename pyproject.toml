@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "deflated-alpha"
-version = "0.1.0"
+version = "0.2.0"
 description = "Audit backtests for overfitting: Deflated Sharpe Ratio, PBO/CSCV, Harvey-Liu haircuts"
 readme = "README.md"
 license = { file = "LICENSE" }

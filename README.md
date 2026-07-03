@@ -64,6 +64,7 @@ From a vectorbt parameter sweep: `audit(from_vectorbt(portfolio))`.
 - **PBO via CSCV** (Bailey, Borwein, López de Prado & Zhu 2017). Splits the sample into S blocks, forms all C(S, S/2) symmetric IS/OOS partitions, and measures how often the in-sample winner falls at or below the out-of-sample median. Pure noise gives ≈ 0.5; the paper suggests rejecting above 0.05.
 - **Harvey-Liu haircuts** (Harvey & Liu 2015). Converts the winner's Sharpe to a t-statistic, adjusts its p-value for the number of trials under Bonferroni, Holm (FWER) and BHY (FDR), and inverts back to a "haircut" Sharpe. Unlike the paper's simulation-based variant, adjustments here are computed exactly from the observed trials' p-values.
 - **Minimum track record length** (Bailey & López de Prado 2012). How many observations you would need before this Sharpe clears the deflated threshold at 95% confidence.
+- **Effective trials** (DSR paper, Appendix 3). Correlated sweeps overstate N: the audit deflates against the implied independent count N̂ = ρ̄ + (1−ρ̄)·M from the trials' average correlation, and reports both counts. Disable with `audit(..., use_effective_trials=False)`.
 
 Verdict thresholds are documented in `deflated_alpha.audit.Thresholds` and configurable.
 
@@ -74,12 +75,13 @@ The test suite reproduces the papers' published examples exactly:
 - DSR numerical example (JPM 2014): N=100, V[SR]=1/500, T=1250, skew −3, kurtosis 10, annualized SR 2.5 → **DSR = 0.9004**; N=46 → **0.9505**; normal returns at N=88 → **0.9505**.
 - Harvey-Liu M=6 example (JPM 2015): ordered p-values (0.005, 0.009, 0.0128, 0.0135, 0.045, 0.06) → Bonferroni (0.03, 0.054, 0.0768, 0.081, 0.27, 0.36), Holm (0.03, 0.045, 0.0512, 0.0512, 0.09, 0.09), BHY (0.0496, 0.0496, 0.0496, 0.0496, 0.06, 0.06) with c(6) = 2.45.
 - CSCV structure (JoCF 2017): S=16 → 12,870 combinations; pure noise → E[PBO] ≈ 0.5; an injected genuine edge → PBO < 0.05.
+- Effective trials (DSR Appendix 3): identical trials collapse to N̂ = 1, independent trials keep N̂ ≈ M, and a constructed ρ = 0.36 factor structure reproduces eq. 9 exactly.
 
 Run `pytest` to check.
 
 ## Limitations
 
-- **N must be honest.** DSR and the haircuts assume you report the number of *effectively independent* trials. Correlated trials overstate N; the papers discuss estimating the effective number, which is on the roadmap.
+- **Effective N is a linear-correlation estimate.** The Appendix 3 correction only sees linear dependence, and when M is not much smaller than T the correlation matrix is ill-conditioned — ρ̄ itself can be overfit (the paper says as much). It also can't see trials you ran but didn't pass in: the audit only knows about the columns it receives.
 - **Per-dataset PBO is noisy.** CSCV combinations share blocks; a single dataset's PBO can sit far from its expectation. Read it together with the other checks, not alone.
 - **The degradation slope is mechanical when one strategy dominates.** IS/OOS halves are complements, so a constant winner shows anti-correlated halves even with real skill. The report annotates this case.
 - Statistics, not investment advice. A passing audit means "not obviously a fluke", nothing more.

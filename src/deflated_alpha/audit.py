@@ -30,6 +30,7 @@ from .haircuts import HaircutResult, haircut_sharpe, sharpe_pvalue
 from .pbo import PBOResult, cscv_pbo
 from .psr import min_track_record_length
 from .sharpe import return_moments, sharpe_ratio
+from .trials import EffectiveTrials, effective_trials
 
 PASS, WARN, FAIL = "pass", "warn", "fail"
 
@@ -72,6 +73,7 @@ class AuditReport:
     haircuts: dict[str, HaircutResult]
     min_track_record: float
     verdict: str
+    effective: EffectiveTrials | None = None
     checks: list[Check] = field(default_factory=list)
 
     def to_markdown(self) -> str:
@@ -80,10 +82,16 @@ class AuditReport:
             "",
             f"**Verdict: {self.verdict}**",
             "",
-            f"- Trials: {self.n_trials} | Observations: {self.n_obs} "
-            f"({self.periods_per_year}/year)",
+            f"- Trials: {self.n_trials}"
+            + (
+                f" observed -> {self.effective.n_effective:.1f} effective "
+                f"(avg trial correlation {self.effective.avg_correlation:.2f})"
+                if self.effective is not None
+                else ""
+            )
+            + f" | Observations: {self.n_obs} ({self.periods_per_year}/year)",
             f"- Observed SR (annualized): {self.observed_sr_ann:.2f}",
-            f"- Expected max SR from {self.n_trials} unskilled trials (annualized): "
+            f"- Expected max SR of {self.dsr.n_trials:.1f} unskilled trials (annualized): "
             f"{self.expected_max_sr_ann:.2f}",
             "",
             "| Check | Value | Status | Note |",
@@ -134,6 +142,7 @@ def audit(
     periods_per_year: int = 252,
     n_blocks: int = 16,
     thresholds: Thresholds | None = None,
+    use_effective_trials: bool = True,
 ) -> AuditReport:
     """Audit a family of backtest trials for overfitting.
 
@@ -144,6 +153,10 @@ def audit(
         — i.e. the strategy a researcher would have selected.
     periods_per_year : return frequency (252 daily, 12 monthly, ...).
     n_blocks : CSCV block count S (even). 16 reproduces the paper's setup.
+    use_effective_trials : deflate against the implied independent trial count
+        N_hat from the trials' average correlation (DSR paper, Appendix 3)
+        instead of the raw column count. Correlated sweeps overstate N, which
+        would over-deflate; False disables the correction.
     """
     th = thresholds or Thresholds()
     df = pd.DataFrame(trials).astype(float)
@@ -165,7 +178,11 @@ def audit(
     skew, kurt = return_moments(cand_returns)
     ann = float(np.sqrt(periods_per_year))
 
-    dsr_res = dsr_from_trials(trial_srs, observed_sr, n_obs, skew, kurt)
+    eff = effective_trials(df.to_numpy()) if use_effective_trials else None
+    dsr_res = dsr_from_trials(
+        trial_srs, observed_sr, n_obs, skew, kurt,
+        n_trials=eff.n_effective if eff is not None else None,
+    )
     pbo_res = cscv_pbo(df.to_numpy(), n_blocks=n_blocks)
     pvals = np.array([sharpe_pvalue(sr, n_obs) for sr in trial_srs])
     hl = haircut_sharpe(observed_sr, n_obs, pvals, cand_pos, alpha=th.alpha)
@@ -178,7 +195,7 @@ def audit(
             "Deflated Sharpe Ratio",
             dsr_res.dsr,
             _status(dsr_res.dsr, th.dsr_pass, th.dsr_warn, higher_is_better=True),
-            f"P(true SR > 0 | best of {n_trials} trials)",
+            f"P(true SR > 0 | best of {dsr_res.n_trials:.1f} independent trials)",
         ),
         Check(
             "PBO (CSCV)",
@@ -232,5 +249,6 @@ def audit(
         haircuts=hl,
         min_track_record=mtrl,
         verdict=verdict,
+        effective=eff,
         checks=checks,
     )
