@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0 — 2026-07-25
+
+- **Bootstrap data-snooping tests** (`deflated_alpha.bootstrap`) — the second
+  school of the literature, the resampling counterpart to the DSR:
+  - `stationary_bootstrap_indices()` — Politis & Romano (1994); geometric blocks
+    with mean length 1/q, wrapped circularly.
+  - `reality_check()` — White's (2000) Reality Check for Data Snooping. The
+    recentring `V*_b = max_k sqrt(T)·(f_bar*_bk − f_bar_k)` is the crux.
+  - `spa_test()` — Hansen's (2005) Test for Superior Predictive Ability:
+    studentised, floored at zero, with lower / consistent / upper p-values
+    obeying `p_lower ≤ p_consistent ≤ p_upper` (consistent is recommended).
+  Validated by simulation: correct size under the global null (mean p ≈ 0.54 RC
+  / 0.53 SPA, ~2–4% rejection at 5%) and power against an injected edge (p ≈ 0.003).
+- **`audit(..., bootstrap=True)`** adds a "Bootstrap reality check (White/Hansen)"
+  check and a report line, and attaches the raw `reality_check` / `spa` results.
+  Default stays `False`, so existing behavior and tests are unchanged.
+- **CLI** (`deflated-alpha` console script): `audit <csv>` reads a wide T × N
+  returns CSV and prints the report (`--periods-per-year`, `--n-blocks`,
+  `--bootstrap`, `--n-boot`); `demo` runs a packaged, data-free example.
+- **Examples gallery** (`examples/gallery.py`): three worked backtests through
+  one audit — best-of-100 noise, an SMA-crossover grid on a driftless random
+  walk (the classic overfit), and a genuine-edge control — each writing a
+  committed chart. Real verdicts are quoted in the README.
+
 ## 0.2.0 — 2026-07-03
 
 - **Effective (implied independent) trials** — `effective_trials()` implements

@@ -16,6 +16,9 @@ Thresholds (documented, configurable via ``Thresholds``):
 - P(OOS loss): pass < 0.10, warn < 0.30, fail above.
 - Harvey-Liu: pass when the BHY-adjusted p-value < alpha, warn when only the
   stricter FWER methods (Holm/Bonferroni) reject, fail when even BHY rejects.
+- Bootstrap reality check (optional, ``bootstrap=True``): pass when the Hansen
+  SPA consistent p-value < alpha, warn when < 2*alpha, fail otherwise. A small
+  p-value means the best strategy's edge survives the data-snooping resample.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from .bootstrap import RCResult, SPAResult, reality_check, spa_test
 from .dsr import DSRResult, dsr_from_trials
 from .haircuts import HaircutResult, haircut_sharpe, sharpe_pvalue
 from .pbo import PBOResult, cscv_pbo
@@ -75,6 +79,8 @@ class AuditReport:
     verdict: str
     effective: EffectiveTrials | None = None
     checks: list[Check] = field(default_factory=list)
+    reality_check: RCResult | None = None
+    spa: SPAResult | None = None
 
     def to_markdown(self) -> str:
         lines = [
@@ -120,6 +126,15 @@ class AuditReport:
                 "Minimum track record: unattainable — the observed SR does not "
                 "exceed the expected-max threshold."
             )
+        if self.spa is not None and self.reality_check is not None:
+            rc, spa = self.reality_check, self.spa
+            lines.append(
+                f"Bootstrap data-snooping (stationary bootstrap, {spa.n_boot} resamples): "
+                f"White Reality Check p = {rc.p_value:.4f}; Hansen SPA p = "
+                f"{spa.p_value_consistent:.4f} consistent "
+                f"({spa.p_value_lower:.4f} lower / {spa.p_value_upper:.4f} upper); "
+                f"best strategy index {spa.best_strategy}."
+            )
         return "\n".join(lines)
 
     def __repr__(self) -> str:
@@ -143,6 +158,9 @@ def audit(
     n_blocks: int = 16,
     thresholds: Thresholds | None = None,
     use_effective_trials: bool = True,
+    bootstrap: bool = False,
+    n_boot: int = 1000,
+    bootstrap_q: float = 0.1,
 ) -> AuditReport:
     """Audit a family of backtest trials for overfitting.
 
@@ -157,6 +175,12 @@ def audit(
         N_hat from the trials' average correlation (DSR paper, Appendix 3)
         instead of the raw column count. Correlated sweeps overstate N, which
         would over-deflate; False disables the correction.
+    bootstrap : also run the resampling data-snooping tests — White's Reality
+        Check and Hansen's SPA (see :mod:`deflated_alpha.bootstrap`) — over the
+        full trials matrix and add a check + report line. Off by default because
+        it costs ``O(n_boot * T * N)``.
+    n_boot : bootstrap resamples when ``bootstrap=True``.
+    bootstrap_q : stationary-bootstrap restart probability (mean block ``1/q``).
     """
     th = thresholds or Thresholds()
     df = pd.DataFrame(trials).astype(float)
@@ -228,6 +252,23 @@ def audit(
         ),
     ]
 
+    rc_res: RCResult | None = None
+    spa_res: SPAResult | None = None
+    if bootstrap:
+        returns_mat = df.to_numpy()
+        rc_res = reality_check(returns_mat, q=bootstrap_q, n_boot=n_boot)
+        spa_res = spa_test(returns_mat, q=bootstrap_q, n_boot=n_boot)
+        spa_p = spa_res.p_value_consistent
+        checks.append(
+            Check(
+                "Bootstrap reality check (White/Hansen)",
+                spa_p,
+                PASS if spa_p < th.alpha else WARN if spa_p < 2.0 * th.alpha else FAIL,
+                f"Hansen SPA consistent p (White RC p={rc_res.p_value:.3f}); "
+                "small = best strategy survives data snooping",
+            )
+        )
+
     n_fails = sum(c.status == FAIL for c in checks)
     n_warns = sum(c.status == WARN for c in checks)
     if n_fails == 0 and n_warns <= 1:
@@ -251,4 +292,6 @@ def audit(
         verdict=verdict,
         effective=eff,
         checks=checks,
+        reality_check=rc_res,
+        spa=spa_res,
     )
