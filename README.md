@@ -32,7 +32,7 @@ Minimum track record to trust this SR at 95%: 10430 obs (~41.4 years)
 
 ![Distribution of 100 unskilled trial Sharpe ratios vs the selected strategy](examples/demo_chart.png)
 
-The same audit run on a family that contains one genuinely skilled strategy returns `LIKELY_REAL` with a Deflated Sharpe of 0.998 — it is not a pessimism machine. Reproduce both cases with `python examples/demo_100_strategies.py`.
+The same audit run on a family that contains one genuinely skilled strategy returns `LIKELY_REAL` with a Deflated Sharpe of 0.998. That edge is large (annualized Sharpe 1.91 over 10 years); smaller ones are usually rejected, see [Limitations](#limitations). Reproduce both cases with `python examples/demo_100_strategies.py`.
 
 ## Why
 
@@ -103,7 +103,7 @@ Verdict thresholds are documented in `deflated_alpha.audit.Thresholds` and confi
 | **(b) SMA crossover** | grid of 48 crossovers on one driftless random walk, 1000 days | 1.31 | `LIKELY_OVERFIT` | 0.989 | 0.782 | 0.019 |
 | **(c) genuine edge** | 19 noise strategies + 1 real edge, 2520 days | 1.94 | `LIKELY_REAL` | 0.999 | 0.000 | 0.000 |
 
-Case **(b)** is the classic overfit and the reason to run every school. The best moving-average crossover on a *zero-drift* random walk shows a 1.31 Sharpe; its Deflated Sharpe (0.989) clears the 0.95 bar and the bootstrap SPA calls it significant (p = 0.019), because a single price path carries spurious serial structure the crossover latches onto in sample. But PBO/CSCV — which directly tests whether the in-sample winner persists out of sample — reads 0.782, the Harvey-Liu adjusted p-value (BHY) is 0.163, and the aggregate verdict is `LIKELY_OVERFIT`.
+Case **(b)** is the classic overfit and the reason to run every school. The best moving-average crossover on a *zero-drift* random walk shows a 1.31 Sharpe; its Deflated Sharpe (0.989) clears the 0.95 bar and the bootstrap SPA calls it significant (p = 0.019). The benchmark explains the bootstrap result: the walk has no drift by construction, but this path happened to rise 61%, and a long-only crossover collects part of that rise. Tested against buy-and-hold instead of zero, the SPA p-value is 0.402. `audit()` always tests against zero; pass `benchmark=` to `spa_test` directly for long-only strategies. PBO/CSCV — which directly tests whether the in-sample winner persists out of sample — reads 0.782, the Harvey-Liu adjusted p-value (BHY) is 0.163, and the aggregate verdict is `LIKELY_OVERFIT`. The path was picked as an illustration: over 100 random walks, the Deflated Sharpe passed on 2. Reproduce with `python examples/error_rates.py`.
 
 ![Best SMA crossover on a driftless random walk](examples/gallery_sma_crossover.png)
 
@@ -123,6 +123,7 @@ Run `pytest` to check.
 
 ## Limitations
 
+- **The audit has low power, so a rejection is weak evidence that an edge is fake.** In 100 simulated sets of 20 strategies over 5 years with one real edge, a true annualized Sharpe of 1 came back `LIKELY_REAL` 4 times and `LIKELY_OVERFIT` 89 times; a true Sharpe of 2 came back `LIKELY_REAL` 60 times and `LIKELY_OVERFIT` 21 times. In 100 sets of pure noise it never returned `LIKELY_REAL`. Read `LIKELY_OVERFIT` as "this data does not rule out luck". Reproduce with `python examples/error_rates.py`.
 - **Effective N is a linear-correlation estimate.** The Appendix 3 correction only sees linear dependence, and when M is not much smaller than T the correlation matrix is ill-conditioned — ρ̄ itself can be overfit (the paper says as much). It also can't see trials you ran but didn't pass in: the audit only knows about the columns it receives.
 - **Per-dataset PBO is noisy.** CSCV combinations share blocks; a single dataset's PBO can sit far from its expectation. Read it together with the other checks, not alone.
 - **The degradation slope is mechanical when one strategy dominates.** IS/OOS halves are complements, so a constant winner shows anti-correlated halves even with real skill. The report annotates this case.

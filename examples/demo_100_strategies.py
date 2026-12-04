@@ -5,7 +5,7 @@ data. None has any real edge, yet the best one shows an annualized Sharpe
 of 1.36 — good enough to raise money. deflated-alpha calls the bluff.
 
 A control case with one genuinely skilled strategy shows the audit is not
-just a pessimism machine: real edges pass.
+bound to reject everything: a large edge with a long track record passes.
 
 Run:  python examples/demo_100_strategies.py
 """
