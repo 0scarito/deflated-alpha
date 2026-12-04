@@ -2,7 +2,7 @@
 
 A researcher tries 100 random strategy configurations on 5 years of daily
 data. None has any real edge, yet the best one shows an annualized Sharpe
-above 2 — good enough to raise money. deflated-alpha calls the bluff.
+of 1.36 — good enough to raise money. deflated-alpha calls the bluff.
 
 A control case with one genuinely skilled strategy shows the audit is not
 just a pessimism machine: real edges pass.

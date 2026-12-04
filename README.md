@@ -11,7 +11,7 @@ The backtest-overfitting literature has grown four complementary families of tes
 | **Multiple-testing** | How much of the Sharpe survives a p-value haircut for N trials? | Harvey-Liu Bonferroni / Holm / BHY (Harvey & Liu 2015) |
 | **Bootstrap data-snooping** | Is the best strategy significant against a resampled null? | White's Reality Check, Hansen's SPA (White 2000, Hansen 2005) |
 
-The first is closed-form, the last is its resampling counterpart; the middle two attack the same selection bias from different angles. No single test is sufficient — the worked examples below show a case where the analytical and bootstrap tests are nearly fooled and only the combinatorial one catches the overfit.
+The first is closed-form, the last is its resampling counterpart; the middle two attack the same selection bias from different angles. No single test is sufficient — the worked examples below show a case where the analytical and bootstrap tests are fooled, while the combinatorial and multiple-testing ones catch the overfit.
 
 Try 100 random strategy configurations on 5 years of daily noise and the best one shows an annualized Sharpe of 1.36 — good enough to raise money. This is what the audit says about it:
 
@@ -103,7 +103,7 @@ Verdict thresholds are documented in `deflated_alpha.audit.Thresholds` and confi
 | **(b) SMA crossover** | grid of 48 crossovers on one driftless random walk, 1000 days | 1.31 | `LIKELY_OVERFIT` | 0.989 | 0.782 | 0.019 |
 | **(c) genuine edge** | 19 noise strategies + 1 real edge, 2520 days | 1.94 | `LIKELY_REAL` | 0.999 | 0.000 | 0.000 |
 
-Case **(b)** is the classic overfit and the reason to run every school. The best moving-average crossover on a *zero-drift* random walk shows a 1.31 Sharpe; its Deflated Sharpe (0.989) is nearly fooled and the bootstrap SPA even calls it significant (p = 0.019), because a single price path carries spurious serial structure the crossover latches onto in sample. But PBO/CSCV — which directly tests whether the in-sample winner persists out of sample — reads 0.782, and the aggregate verdict is `LIKELY_OVERFIT`.
+Case **(b)** is the classic overfit and the reason to run every school. The best moving-average crossover on a *zero-drift* random walk shows a 1.31 Sharpe; its Deflated Sharpe (0.989) clears the 0.95 bar and the bootstrap SPA calls it significant (p = 0.019), because a single price path carries spurious serial structure the crossover latches onto in sample. But PBO/CSCV — which directly tests whether the in-sample winner persists out of sample — reads 0.782, the Harvey-Liu adjusted p-value (BHY) is 0.163, and the aggregate verdict is `LIKELY_OVERFIT`.
 
 ![Best SMA crossover on a driftless random walk](examples/gallery_sma_crossover.png)
 
