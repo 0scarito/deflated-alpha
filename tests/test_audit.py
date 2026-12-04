@@ -72,3 +72,15 @@ def test_trials_from_returns_shapes():
     assert d.shape == (3, 2)
     lst = trials_from_returns([[0.1, 0.2, 0.3, 0.4], [0.0, -0.1, 0.05]])
     assert lst.shape == (3, 2)  # truncated to shortest series
+
+
+def test_trials_from_returns_matches_series_on_dates():
+    days = pd.date_range("2026-01-01", periods=4)
+    a = pd.Series([0.1, 0.2, 0.3], index=days[:3])
+    b = pd.Series([0.02, 0.03, 0.04], index=days[1:])  # starts one day later
+    out = trials_from_returns({"a": a, "b": b})
+    assert list(out.index) == list(days[1:3])
+    assert out["a"].tolist() == [0.2, 0.3]
+    assert out["b"].tolist() == [0.02, 0.03]
+    with pytest.raises(ValueError, match="in common"):
+        trials_from_returns({"a": a.iloc[:1], "b": b})

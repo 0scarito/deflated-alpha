@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-import numpy as np
 import pandas as pd
 
 
@@ -13,19 +12,23 @@ def trials_from_returns(
 ) -> pd.DataFrame:
     """Build the T x N trials DataFrame from a dict, list of series, or frame.
 
-    Series of unequal length are aligned on their index (DataFrame/dict of
-    Series) or truncated to the shortest (plain iterables).
+    Only periods present in every series are kept: pandas Series are matched on
+    their index (dates), plain iterables by position from the start.
     """
     if isinstance(returns, pd.DataFrame):
         return returns.astype(float)
-    if isinstance(returns, Mapping):
-        return pd.DataFrame({k: pd.Series(list(v), dtype=float) for k, v in returns.items()})
-    series = [np.asarray(list(r), dtype=float) for r in returns]
-    if not series:
+    if not isinstance(returns, Mapping):
+        returns = {f"trial_{i}": r for i, r in enumerate(returns)}
+    if not returns:
         raise ValueError("no return series provided")
-    t = min(len(s) for s in series)
-    data = {f"trial_{i}": s[:t] for i, s in enumerate(series)}
-    return pd.DataFrame(data)
+    series = {
+        name: r.astype(float) if isinstance(r, pd.Series) else pd.Series(list(r), dtype=float)
+        for name, r in returns.items()
+    }
+    trials = pd.concat(series, axis=1, join="inner")
+    if trials.empty:
+        raise ValueError("the return series have no period in common")
+    return trials
 
 
 def from_vectorbt(portfolio) -> pd.DataFrame:
