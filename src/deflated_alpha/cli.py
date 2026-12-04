@@ -17,67 +17,48 @@ import pandas as pd
 from .audit import audit
 
 
-def _read_trials(path: str) -> pd.DataFrame:
-    """Read a wide T x N returns CSV into a numeric DataFrame.
+def noise_trials(n_obs: int = 1250, n_trials: int = 100, seed: int = 20260613) -> pd.DataFrame:
+    """Daily returns of strategies with no skill. The defaults are the README example."""
+    rng = np.random.default_rng(seed)
+    return pd.DataFrame(
+        rng.normal(0.0, 0.01, size=(n_obs, n_trials)),
+        columns=[f"config_{i:03d}" for i in range(n_trials)],
+    )
 
-    Non-numeric columns (a leading date/label column, say) are dropped, so a
-    frame exported with an index column still audits cleanly.
-    """
-    df = pd.read_csv(path)
-    numeric = df.select_dtypes(include="number")
-    return numeric
+
+def _read_trials(path: str) -> pd.DataFrame:
+    """Read a wide T x N returns CSV, dropping non-numeric columns such as dates."""
+    df = pd.read_csv(path).select_dtypes(include="number")
+    if df.shape[1] < 2 or df.shape[0] < 2:
+        raise ValueError(
+            "need a wide T x N CSV with at least 2 numeric strategy columns "
+            "(header = strategy names) and 2 rows of per-period returns"
+        )
+    return df
 
 
 def _run_audit(args: argparse.Namespace) -> int:
     try:
-        df = _read_trials(args.csv)
-    except FileNotFoundError:
-        print(f"error: file not found: {args.csv}", file=sys.stderr)
-        return 2
-    except pd.errors.EmptyDataError:
-        print(f"error: {args.csv} is empty", file=sys.stderr)
-        return 2
-    except (OSError, ValueError, pd.errors.ParserError) as exc:
-        print(f"error: could not read {args.csv}: {exc}", file=sys.stderr)
-        return 2
-
-    if df.shape[1] < 2:
-        print(
-            "error: need a wide T x N CSV with at least 2 numeric strategy "
-            "columns (header = strategy names, rows = per-period returns)",
-            file=sys.stderr,
-        )
-        return 2
-    if df.shape[0] < 2:
-        print("error: need at least 2 rows of per-period returns", file=sys.stderr)
-        return 2
-
-    try:
         report = audit(
-            df,
+            _read_trials(args.csv),
             periods_per_year=args.periods_per_year,
             n_blocks=args.n_blocks,
             bootstrap=args.bootstrap,
             n_boot=args.n_boot,
         )
-    except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    except FileNotFoundError:
+        print(f"error: file not found: {args.csv}", file=sys.stderr)
         return 2
-
+    except (OSError, ValueError) as exc:  # pandas parsing errors are ValueErrors
+        print(f"error: {args.csv}: {exc}", file=sys.stderr)
+        return 2
     print(report.to_markdown())
     return 0
 
 
 def _run_demo(args: argparse.Namespace) -> int:
-    rng = np.random.default_rng(20260725)
-    t_obs, n_strat = 1250, 100
-    noise = pd.DataFrame(
-        rng.normal(0.0, 0.01, size=(t_obs, n_strat)),
-        columns=[f"config_{i:03d}" for i in range(n_strat)],
-    )
-    report = audit(noise, n_blocks=10, bootstrap=True, n_boot=args.n_boot)
-    print("deflated-alpha demo — 100 zero-skill configurations on 5y of daily noise")
-    print("(the best backtest looks great; every check calls the bluff)\n")
+    report = audit(noise_trials(), n_blocks=10, bootstrap=True, n_boot=args.n_boot)
+    print("deflated-alpha demo: 100 strategies with no skill, 5 years of daily noise\n")
     print(report.to_markdown())
     return 0
 

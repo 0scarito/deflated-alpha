@@ -17,9 +17,10 @@ import pandas as pd
 
 from deflated_alpha import audit
 from deflated_alpha._plots import plot_trial_distribution
-from deflated_alpha.sharpe import annualized_sharpe, sharpe_ratio
+from deflated_alpha.cli import noise_trials
+from deflated_alpha.sharpe import annualized_sharpe
 
-GREEN, RED, BLUE, EDGE = "#39d353", "#f85149", "#1f6feb", "#161b22"
+GREEN, RED = "#39d353", "#f85149"
 
 
 def _summary(tag: str, report) -> None:
@@ -38,24 +39,9 @@ def _summary(tag: str, report) -> None:
 
 def case_noise() -> None:
     """(a) 100 configurations, zero true skill anywhere."""
-    rng = np.random.default_rng(20260725)
-    t_obs, n_strat = 1250, 100
-    noise = pd.DataFrame(
-        rng.normal(0.0, 0.01, size=(t_obs, n_strat)),
-        columns=[f"config_{i:03d}" for i in range(n_strat)],
-    )
-    report = audit(noise, n_blocks=10, bootstrap=True, n_boot=1000)
+    report = audit(noise_trials(), n_blocks=10, bootstrap=True, n_boot=1000)
     _summary("a noise", report)
-    trial_srs_ann = (
-        noise.apply(lambda c: sharpe_ratio(c.to_numpy()), axis=0).to_numpy() * np.sqrt(252)
-    )
-    plot_trial_distribution(
-        trial_srs_ann,
-        expected_max_sr_ann=report.expected_max_sr_ann,
-        observed_sr_ann=report.observed_sr_ann,
-        dsr=report.dsr.dsr,
-        save_path="examples/gallery_noise.png",
-    )
+    plot_trial_distribution(report, save_path="examples/gallery_noise.png")
 
 
 def _sma_trials(seed: int, t_obs: int, sigma: float):
@@ -106,25 +92,15 @@ def case_sma_crossover() -> None:
 
 def case_genuine() -> None:
     """(c) Control: one strategy really does have an edge, and it passes."""
+    t_obs = 2520
     rng = np.random.default_rng(20260725)
-    t_obs, n_noise = 2520, 19
     control = pd.DataFrame(
-        rng.normal(0.0, 0.01, size=(t_obs, n_noise)),
-        columns=[f"config_{i:03d}" for i in range(n_noise)],
+        rng.normal(0.0, 0.01, size=(t_obs, 19)), columns=[f"config_{i:03d}" for i in range(19)]
     )
     control["genuine_edge"] = rng.normal(0.0012, 0.01, size=t_obs)  # ~1.9 annualized SR
     report = audit(control, n_blocks=10, bootstrap=True, n_boot=1000)
     _summary("c real ", report)
-    trial_srs_ann = (
-        control.apply(lambda c: sharpe_ratio(c.to_numpy()), axis=0).to_numpy() * np.sqrt(252)
-    )
-    plot_trial_distribution(
-        trial_srs_ann,
-        expected_max_sr_ann=report.expected_max_sr_ann,
-        observed_sr_ann=report.observed_sr_ann,
-        dsr=report.dsr.dsr,
-        save_path="examples/gallery_genuine.png",
-    )
+    plot_trial_distribution(report, save_path="examples/gallery_genuine.png")
 
 
 def main() -> None:

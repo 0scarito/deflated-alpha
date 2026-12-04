@@ -100,13 +100,13 @@ def _performance_matrix(returns: np.ndarray, benchmark: float | np.ndarray) -> n
     raise ValueError("benchmark must be a scalar or a length-T array")
 
 
-def _resampled_means(d: np.ndarray, idx: np.ndarray) -> np.ndarray:
-    """Bootstrap resample means: ``out[b, k] = mean_t d[idx[b, t], k]`` (B x N)."""
-    n_boot = idx.shape[0]
-    out = np.empty((n_boot, d.shape[1]), dtype=float)
-    for b in range(n_boot):
-        out[b] = d[idx[b]].mean(axis=0)
-    return out
+def _resample_means(
+    returns: np.ndarray, benchmark: float | np.ndarray, q: float, n_boot: int, seed: int
+) -> tuple[int, np.ndarray, np.ndarray]:
+    """(T, observed means, B x N bootstrap means) of ``returns - benchmark``."""
+    d = _performance_matrix(returns, benchmark)
+    idx = stationary_bootstrap_indices(len(d), q, n_boot, np.random.default_rng(seed))
+    return len(d), d.mean(axis=0), np.array([d[rows].mean(axis=0) for rows in idx])
 
 
 @dataclass(frozen=True)
@@ -147,23 +147,16 @@ def reality_check(
     RCResult with the observed statistic ``V``, the recentred-bootstrap
     p-value, the index of the best strategy and the resample counts.
     """
-    d = _performance_matrix(returns, benchmark)
-    t_obs, n_strat = d.shape
+    t_obs, f_bar, f_bar_star = _resample_means(returns, benchmark, q, n_boot, seed)
     sqrt_t = np.sqrt(t_obs)
-    f_bar = d.mean(axis=0)
     v = float(np.max(sqrt_t * f_bar))
-    best = int(np.argmax(f_bar))
-
-    rng = np.random.default_rng(seed)
-    idx = stationary_bootstrap_indices(t_obs, q, n_boot, rng)
-    f_bar_star = _resampled_means(d, idx)
     v_star = np.max(sqrt_t * (f_bar_star - f_bar), axis=1)  # recentring is the crux
     p = float(np.mean(v_star > v))
     return RCResult(
         statistic=v,
         p_value=p,
-        best_strategy=best,
-        n_strategies=n_strat,
+        best_strategy=int(np.argmax(f_bar)),
+        n_strategies=f_bar.size,
         n_boot=n_boot,
     )
 
@@ -214,14 +207,9 @@ def spa_test(
     (``omega_k = 0``) are dropped from every maximum. Parameters match
     :func:`reality_check`.
     """
-    d = _performance_matrix(returns, benchmark)
-    t_obs, n_strat = d.shape
+    t_obs, f_bar, f_bar_star = _resample_means(returns, benchmark, q, n_boot, seed)
+    n_strat = f_bar.size
     sqrt_t = np.sqrt(t_obs)
-    f_bar = d.mean(axis=0)
-
-    rng = np.random.default_rng(seed)
-    idx = stationary_bootstrap_indices(t_obs, q, n_boot, rng)
-    f_bar_star = _resampled_means(d, idx)
     centered = f_bar_star - f_bar  # B x N, mean-zero bootstrap fluctuations
 
     # omega_k: bootstrap std of sqrt(T) * f_bar_k, taken about f_bar (Hansen eq. 9).

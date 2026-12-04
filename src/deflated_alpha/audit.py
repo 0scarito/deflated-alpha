@@ -14,8 +14,10 @@ Thresholds (documented, configurable via ``Thresholds``):
   PBO around 0.5.
 - Degradation slope: warn when negative (IS performance anti-predicts OOS).
 - P(OOS loss): pass < 0.10, warn < 0.30, fail above.
-- Harvey-Liu: pass when the BHY-adjusted p-value < alpha, warn when only the
-  stricter FWER methods (Holm/Bonferroni) reject, fail when even BHY rejects.
+- Harvey-Liu: pass when both BHY and the stricter Holm find the winner
+  significant at alpha, warn when only BHY does, fail when BHY does not.
+- Verdict: LIKELY_OVERFIT when DSR fails or two checks fail, LIKELY_REAL when
+  nothing fails and at most one check warns, INCONCLUSIVE otherwise.
 - Bootstrap reality check (optional, ``bootstrap=True``): pass when the Hansen
   SPA consistent p-value < alpha, warn when < 2*alpha, fail otherwise. A small
   p-value means the best strategy's edge survives the data-snooping resample.
@@ -72,6 +74,7 @@ class AuditReport:
     periods_per_year: int
     observed_sr_ann: float
     expected_max_sr_ann: float
+    trial_srs_ann: np.ndarray
     dsr: DSRResult
     pbo: PBOResult
     haircuts: dict[str, HaircutResult]
@@ -151,6 +154,59 @@ def _status(value: float, good: float, warn: float, higher_is_better: bool) -> s
     return PASS if value < good else WARN if value < warn else FAIL
 
 
+def _run_checks(
+    dsr: DSRResult,
+    pbo: PBOResult,
+    haircuts: dict[str, HaircutResult],
+    rc: RCResult | None,
+    spa: SPAResult | None,
+    th: Thresholds,
+) -> list[Check]:
+    """Turn raw test results into pass / warn / fail lines. DSR comes first."""
+    slope = pbo.degradation_slope
+    slope_note = "OLS of OOS on IS winner performance"
+    if slope <= 0 and float(np.mean(pbo.oos_stats)) > 0:
+        slope_note = (
+            "negative slope but OOS profitable: complementary-halves artifact "
+            "when one strategy dominates every split"
+        )
+    bhy, holm = haircuts["bhy"], haircuts["holm"]
+    hl_status = FAIL if not bhy.significant else PASS if holm.significant else WARN
+
+    checks = [
+        Check("Deflated Sharpe Ratio", dsr.dsr,
+              _status(dsr.dsr, th.dsr_pass, th.dsr_warn, higher_is_better=True),
+              f"P(true SR > expected max of {dsr.n_trials:.1f} unskilled trials)"),
+        Check("PBO (CSCV)", pbo.pbo,
+              _status(pbo.pbo, th.pbo_pass, th.pbo_warn, higher_is_better=False),
+              f"P(IS winner <= OOS median) over {pbo.n_combinations} splits"),
+        Check("OOS degradation slope", slope, PASS if slope > 0 else WARN, slope_note),
+        Check("P(OOS loss)", pbo.p_oos_loss,
+              _status(pbo.p_oos_loss, th.p_loss_pass, th.p_loss_warn, higher_is_better=False),
+              "P(IS winner loses money out of sample)"),
+        Check("Harvey-Liu adjusted p (BHY)", bhy.p_adjusted, hl_status,
+              "FDR-adjusted significance across all trials"),
+    ]
+    if spa is not None and rc is not None:
+        p = spa.p_value_consistent
+        checks.append(
+            Check("Bootstrap reality check (White/Hansen)", p,
+                  _status(p, th.alpha, 2.0 * th.alpha, higher_is_better=False),
+                  f"Hansen SPA consistent p (White RC p={rc.p_value:.3f}); "
+                  "small = best strategy survives data snooping")
+        )
+    return checks
+
+
+def _verdict(checks: list[Check]) -> str:
+    statuses = [c.status for c in checks]
+    if statuses[0] == FAIL or statuses.count(FAIL) >= 2:
+        return LIKELY_OVERFIT
+    if FAIL not in statuses and statuses.count(WARN) <= 1:
+        return LIKELY_REAL
+    return INCONCLUSIVE
+
+
 def audit(
     trials: pd.DataFrame | np.ndarray,
     candidate: str | int | None = None,
@@ -214,69 +270,12 @@ def audit(
         observed_sr, dsr_res.expected_max_sr, skew, kurt, alpha=th.alpha
     )
 
-    checks = [
-        Check(
-            "Deflated Sharpe Ratio",
-            dsr_res.dsr,
-            _status(dsr_res.dsr, th.dsr_pass, th.dsr_warn, higher_is_better=True),
-            f"P(true SR > 0 | best of {dsr_res.n_trials:.1f} independent trials)",
-        ),
-        Check(
-            "PBO (CSCV)",
-            pbo_res.pbo,
-            _status(pbo_res.pbo, th.pbo_pass, th.pbo_warn, higher_is_better=False),
-            f"P(IS winner <= OOS median) over {pbo_res.n_combinations} splits",
-        ),
-        Check(
-            "OOS degradation slope",
-            pbo_res.degradation_slope,
-            PASS if pbo_res.degradation_slope > 0 else WARN,
-            "OLS of OOS on IS winner performance"
-            if pbo_res.degradation_slope > 0 or float(np.mean(pbo_res.oos_stats)) <= 0
-            else "negative slope but OOS profitable: complementary-halves artifact "
-            "when one strategy dominates every split",
-        ),
-        Check(
-            "P(OOS loss)",
-            pbo_res.p_oos_loss,
-            _status(pbo_res.p_oos_loss, th.p_loss_pass, th.p_loss_warn, higher_is_better=False),
-            "P(IS winner loses money out of sample)",
-        ),
-        Check(
-            "Harvey-Liu adjusted p (BHY)",
-            hl["bhy"].p_adjusted,
-            PASS
-            if hl["bhy"].significant and hl["holm"].significant
-            else (WARN if hl["bhy"].significant else FAIL),
-            "FDR-adjusted significance across all trials",
-        ),
-    ]
-
     rc_res: RCResult | None = None
     spa_res: SPAResult | None = None
     if bootstrap:
-        returns_mat = df.to_numpy()
-        rc_res = reality_check(returns_mat, q=bootstrap_q, n_boot=n_boot)
-        spa_res = spa_test(returns_mat, q=bootstrap_q, n_boot=n_boot)
-        spa_p = spa_res.p_value_consistent
-        checks.append(
-            Check(
-                "Bootstrap reality check (White/Hansen)",
-                spa_p,
-                PASS if spa_p < th.alpha else WARN if spa_p < 2.0 * th.alpha else FAIL,
-                f"Hansen SPA consistent p (White RC p={rc_res.p_value:.3f}); "
-                "small = best strategy survives data snooping",
-            )
-        )
-
-    n_fails = sum(c.status == FAIL for c in checks)
-    n_warns = sum(c.status == WARN for c in checks)
-    if n_fails == 0 and n_warns <= 1:
-        verdict = LIKELY_REAL
-    elif n_fails >= 2 or checks[0].status == FAIL:
-        verdict = LIKELY_OVERFIT
-    else:
-        verdict = INCONCLUSIVE
+        rc_res = reality_check(df.to_numpy(), q=bootstrap_q, n_boot=n_boot)
+        spa_res = spa_test(df.to_numpy(), q=bootstrap_q, n_boot=n_boot)
+    checks = _run_checks(dsr_res, pbo_res, hl, rc_res, spa_res, th)
 
     return AuditReport(
         candidate=cand_name,
@@ -285,11 +284,12 @@ def audit(
         periods_per_year=periods_per_year,
         observed_sr_ann=float(observed_sr * ann),
         expected_max_sr_ann=float(dsr_res.expected_max_sr * ann),
+        trial_srs_ann=trial_srs * ann,
         dsr=dsr_res,
         pbo=pbo_res,
         haircuts=hl,
         min_track_record=mtrl,
-        verdict=verdict,
+        verdict=_verdict(checks),
         effective=eff,
         checks=checks,
         reality_check=rc_res,

@@ -12,6 +12,7 @@ from gallery import _sma_trials
 
 from deflated_alpha import audit
 from deflated_alpha.bootstrap import spa_test
+from deflated_alpha.cli import noise_trials
 from deflated_alpha.sharpe import annualized_sharpe
 
 N_SEEDS = 100
@@ -37,7 +38,7 @@ def verdicts(n_trials: int, true_sr_ann: float, t_obs: int = 1250) -> Counter:
     """Verdicts over N_SEEDS datasets where only column 0 may have an edge."""
     out: Counter = Counter()
     for seed in range(N_SEEDS):
-        x = np.random.default_rng(seed).normal(0.0, 0.01, size=(t_obs, n_trials))
+        x = noise_trials(t_obs, n_trials, seed).to_numpy(copy=True)
         x[:, 0] += 0.01 * true_sr_ann / np.sqrt(252)
         out[audit(x, n_blocks=10).verdict] += 1
     return out

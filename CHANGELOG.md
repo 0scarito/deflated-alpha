@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed** `trials_from_returns`: pandas Series in a dict or list were matched by
+  position, so series starting on different dates were misaligned. They are now
+  matched on their index, keeping only the periods all series share.
+- **Fixed** the Deflated Sharpe label, which read "P(true SR > 0)"; the threshold
+  is the expected best of N unskilled trials. The numbers are unchanged.
+- Simplified `audit()` (checks and verdict are separate functions), the bootstrap
+  tests (one shared resampling step) and the CLI. `AuditReport` now carries
+  `trial_srs_ann`.
+- The README, `deflated-alpha demo` and gallery case (a) use the same dataset.
+  Removed `examples/demo_100_strategies.py`, which duplicated the gallery.
+- Added `examples/error_rates.py`.
+
 ## 0.3.0 — 2026-07-25
 
 - **Bootstrap data-snooping tests** (`deflated_alpha.bootstrap`) — the second

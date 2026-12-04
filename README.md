@@ -30,9 +30,9 @@ Harvey-Liu haircut SR (annualized): bonferroni 0.52 (62% cut), holm 0.52 (62% cu
 Minimum track record to trust this SR at 95%: 10430 obs (~41.4 years)
 ```
 
-![Distribution of 100 unskilled trial Sharpe ratios vs the selected strategy](examples/demo_chart.png)
+![Distribution of 100 unskilled trial Sharpe ratios vs the selected strategy](examples/gallery_noise.png)
 
-The same audit run on a family that contains one genuinely skilled strategy returns `LIKELY_REAL` with a Deflated Sharpe of 0.998. That edge is large (annualized Sharpe 1.91 over 10 years); smaller ones are usually rejected, see [Limitations](#limitations). Reproduce both cases with `python examples/demo_100_strategies.py`.
+The same audit run on a family that contains one genuinely skilled strategy returns `LIKELY_REAL` with a Deflated Sharpe of 0.999. That edge is large (annualized Sharpe 1.94 over 10 years); smaller ones are usually rejected, see [Limitations](#limitations). Reproduce the report above with `deflated-alpha demo` and both cases with `python examples/gallery.py`.
 
 ## Why
 
@@ -62,7 +62,7 @@ report = audit(trials, periods_per_year=252, bootstrap=True)
 print(report.to_markdown())
 
 report.verdict                    # "LIKELY_REAL" | "INCONCLUSIVE" | "LIKELY_OVERFIT"
-report.dsr.dsr                    # P(true SR > 0, given you picked the best of N trials)
+report.dsr.dsr                    # P(true SR > expected best of N unskilled trials)
 report.pbo.pbo                    # P(IS winner underperforms the OOS median)
 report.haircuts["bhy"]            # Harvey-Liu haircut Sharpe under FDR control
 report.spa.p_value_consistent     # Hansen SPA data-snooping p-value (bootstrap=True)
@@ -77,7 +77,7 @@ Installing the package puts a `deflated-alpha` console script on your path. Poin
 
 ```sh
 deflated-alpha audit my_sweep.csv --periods-per-year 252 --bootstrap
-deflated-alpha demo          # a packaged, data-free noise-vs-nothing example
+deflated-alpha demo          # the noise example above, no data needed
 ```
 
 `--bootstrap` adds White's Reality Check and Hansen's SPA to the report; `--n-blocks` sets the CSCV block count S (default 16), `--n-boot` the bootstrap resample count. A missing, empty, or single-column CSV exits non-zero with a clear message.
@@ -99,7 +99,7 @@ Verdict thresholds are documented in `deflated_alpha.audit.Thresholds` and confi
 
 | Case | Setup | Best annualized SR | Verdict | DSR | PBO | SPA (consistent) |
 | --- | --- | --- | --- | --- | --- | --- |
-| **(a) pure noise** | best of 100 zero-skill configs, 1250 days | 0.91 | `LIKELY_OVERFIT` | 0.398 | 0.718 | 0.761 |
+| **(a) pure noise** | best of 100 zero-skill configs, 1250 days | 1.36 | `LIKELY_OVERFIT` | 0.715 | 0.421 | 0.154 |
 | **(b) SMA crossover** | grid of 48 crossovers on one driftless random walk, 1000 days | 1.31 | `LIKELY_OVERFIT` | 0.989 | 0.782 | 0.019 |
 | **(c) genuine edge** | 19 noise strategies + 1 real edge, 2520 days | 1.94 | `LIKELY_REAL` | 0.999 | 0.000 | 0.000 |
 
